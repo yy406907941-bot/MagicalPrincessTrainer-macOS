@@ -142,6 +142,14 @@ static NSString* L(NSString* key) {
                             @"遊戲啟動中，等待修改器服務就緒（約 15 秒）…",
                             @"Game booting, waiting for trainer service (~15s)…"],
         @"launch":        @[@"启动游戏", @"啟動遊戲", @"Launch"],
+        @"log":           @[@"日志", @"日誌", @"Log"],
+        @"log_tip":       @[@"在 Finder 中显示 trainer.log（反馈问题时请附上）",
+                            @"在 Finder 中顯示 trainer.log（回報問題時請附上）",
+                            @"Reveal trainer.log in Finder (attach it when reporting issues)"],
+        @"log_none_t":    @[@"暂无日志", @"暫無日誌", @"No log yet"],
+        @"log_none_m":    @[@"修改器服务还没运行过，暂无 trainer.log。",
+                            @"修改器服務還沒運行過，暫無 trainer.log。",
+                            @"The trainer service hasn't run yet, so there's no trainer.log."],
     }; });
     NSArray* a = t[key];
     return a ? a[g_lang] : key;
@@ -245,6 +253,7 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 @property (copy) NSString* gameRoot;
 @property (copy) NSString* phaseKey;   // 进行中的阶段 (L() 的 key), nil=无
 @property (strong) NSButton* launchBtn;
+@property (strong) NSButton* logBtn;
 @end
 
 @implementation TrainerApp
@@ -350,6 +359,16 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     self.langBtn.target = self; self.langBtn.action = @selector(switchLang);
     self.langBtn.autoresizingMask = NSViewMinYMargin | NSViewMinXMargin;
     [cv addSubview:self.langBtn];
+
+    // 顶部左侧: 「日志」按钮 (一键在 Finder 显示 trainer.log)
+    self.logBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin, winH - 37, 64, 26)];
+    self.logBtn.title = L(@"log");
+    self.logBtn.bezelStyle = NSBezelStyleRounded;
+    self.logBtn.font = [NSFont systemFontOfSize:12];
+    self.logBtn.toolTip = L(@"log_tip");
+    self.logBtn.target = self; self.logBtn.action = @selector(openLog);
+    self.logBtn.autoresizingMask = NSViewMinYMargin;
+    [cv addSubview:self.logBtn];
 
     // 「启动游戏」按钮: 游戏未开/掉线时一键拉起 (幂等: 已注入则无操作)
     self.launchBtn = [[NSButton alloc] initWithFrame:NSMakeRect(W - margin - 64 - 8 - 84, winH - 37, 84, 26)];
@@ -477,6 +496,8 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     self.spBtn.title = L(@"addsp");
     self.topBtn.title = L(@"置顶");
     self.launchBtn.title = L(@"launch");
+    self.logBtn.title = L(@"log");
+    self.logBtn.toolTip = L(@"log_tip");
     self.hintLabel.stringValue = L(@"hint");
     for (NSDictionary* s in self.sectionRefs) {
         NSTextField* h = s[@"header"];
@@ -712,6 +733,21 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 - (void)relaunchGame {
     self.phaseKey = nil;
     [self prepareGame];
+}
+
+// 一键在 Finder 中显示 trainer.log (用户反馈问题时需要)
+- (void)openLog {
+    NSString* root = self.gameRoot;
+    if (!root) root = [self findGame];
+    NSString* log = root ? [root stringByAppendingPathComponent:@"trainer.log"] : nil;
+    if (log && [NSFileManager.defaultManager fileExistsAtPath:log]) {
+        [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:log]]];
+    } else {
+        NSAlert* a = [NSAlert new];
+        a.messageText = L(@"log_none_t");
+        a.informativeText = L(@"log_none_m");
+        [a runModal];
+    }
 }
 
 - (void)prepareGame {

@@ -53,6 +53,7 @@ Logs: `trainer.log` in the game folder — attach it when reporting issues.
 
 ## FAQ
 
+- **Where is `trainer.log`?** Click the **Log** button (top-left of the trainer window) — it reveals the file in Finder. Manually: Finder → Go → Go to Folder → `~/Library/Application Support/Steam/steamapps/common/Magical Princess/trainer.log` (custom Steam library: `<library>/steamapps/common/Magical Princess/trainer.log`)
 - **Panel shows "game not running" forever**: send `trainer.log` to Issues
 - **Trainer stops working after Steam "verify integrity"**: expected — the stock signature was restored, just relaunch the trainer app
 - **Gatekeeper warning**: the project is open source; you can also build it yourself (below)

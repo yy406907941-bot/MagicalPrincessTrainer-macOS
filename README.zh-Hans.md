@@ -53,6 +53,7 @@ Steam 版《Magical Princess》(魔法公主) macOS 独立修改器 App。拥有
 
 ## 常见问题
 
+- **trainer.log 在哪？** 点修改器窗口左上角的「日志」按钮，直接在 Finder 中显示。手动：Finder → 前往 → 前往文件夹，输入 `~/Library/Application Support/Steam/steamapps/common/Magical Princess/trainer.log`（自定义 Steam 库：`<库>/steamapps/common/Magical Princess/trainer.log`）
 - **面板一直显示"游戏未运行"**：把 `trainer.log` 发到 Issues
 - **Steam 校验完整性后修改器失效**：正常，官方签名被还原了，重启修改器 App 即可
 - **Gatekeeper 提示**：本项目开源，可自行编译（见下）

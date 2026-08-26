@@ -27,20 +27,14 @@ A standalone macOS app that serves as a memory trainer for the Steam version of 
 
 ## Usage
 
-1. Download the Release zip and extract `MagicalPrincessTrainer.app` anywhere
-2. Double-click it
-   - **First launch (one-time macOS security gate, because the app is ad-hoc signed / not notarized):**
-     1. If you see *"macOS cannot verify that this app is free from malware"* → click **OK** — do **NOT** click **Move to Trash** (the app stays where it is, don't delete it either)
-     2. Open **System Settings → Privacy & Security** → scroll down to the **Security** section
-     3. You'll see *"MagicalPrincessTrainer.app" was blocked from use* → click **Open Anyway**
-     4. Confirm with **Open** in the dialog (may ask for your login password or Touch ID)
-     5. Approved forever — from then on it opens with a plain double-click
-   - (On some macOS versions, right-click → **Open** → **Open** works directly without the Settings detour)
-   - First launch automatically re-signs the game ad-hoc (game must be quit; reversible via Steam file verification)
-3. The app launches the game with the trainer service injected; load a save and edit away
-4. After a Steam update: just relaunch the trainer app (it re-signs automatically)
+1. **Download & extract**: unzip, then move `MagicalPrincessTrainer.app` into **Applications** (recommended — avoids macOS App Translocation running it from a randomized path)
+2. **First-launch approval** (one-time): double-click → *"macOS cannot verify…"* → **OK** (do **not** Move to Trash) → **System Settings → Privacy & Security → Security → Open Anyway** → **Open**. Approved forever after
+3. **Automatic setup**: the app locates the game (any Steam library) → re-signs it ad-hoc (first run, ~30s) → launches it → waits for the trainer service (~15s). The status line shows each phase live until **connected**
+4. **Edit stats**: after loading a save — type a value and press Enter; check **Lock** to freeze; quick buttons: **Refill AP / Clear Stress / +100 Skill Pt**; **On Top** toggles window floating
+5. **Window**: native traffic lights (minimize / zoom / close); click the Dock icon to bring it back; **Launch Game** button (top bar) starts or reconnects the game anytime
+6. **Issues**: click **Log** (top-left) → attach `trainer.log` to a GitHub Issue
 
-**Tip:** play in windowed mode — macOS does not allow another app's window to overlay a fullscreen game.
+*After a Steam game update: just relaunch the trainer app (it re-signs automatically). Play in windowed mode.*
 
 ## How it works (brief)
 
@@ -64,6 +58,8 @@ Logs: `trainer.log` in the game folder — attach it when reporting issues.
 cd trainer
 ./build.sh        # produces dist/MagicalPrincessTrainer.app
 ```
+
+Maintainer / release workflow: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Disclaimer
 

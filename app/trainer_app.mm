@@ -133,6 +133,15 @@ static NSString* L(NSString* key) {
         @"btn_ok":        @[@"继续", @"繼續", @"Continue"],
         @"btn_cancel":    @[@"取消", @"取消", @"Cancel"],
         @"lang_tip":      @[@"切换语言 / Switch language", @"切換語言 / 切换语言 / Switch language", @"Switch language / 切换语言 / 切換語言"],
+        @"ph_locating":   @[@"正在定位游戏…", @"正在定位遊戲…", @"Locating game…"],
+        @"ph_resign":     @[@"首次运行：正在为游戏补签名，约需 30 秒…",
+                            @"首次運行：正在為遊戲補簽名，約需 30 秒…",
+                            @"First run: re-signing the game, ~30s…"],
+        @"ph_launch":     @[@"正在启动游戏…", @"正在啟動遊戲…", @"Launching game…"],
+        @"ph_boot":       @[@"游戏启动中，等待修改器服务就绪（约 15 秒）…",
+                            @"遊戲啟動中，等待修改器服務就緒（約 15 秒）…",
+                            @"Game booting, waiting for trainer service (~15s)…"],
+        @"launch":        @[@"启动游戏", @"啟動遊戲", @"Launch"],
     }; });
     NSArray* a = t[key];
     return a ? a[g_lang] : key;
@@ -170,6 +179,10 @@ static dispatch_queue_t g_ioq;
 static BOOL sock_ensure() {
     if (g_sock >= 0) return YES;
     int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    // 收发各 2s 超时: 服务端忙/异常时快速失败并下轮重试, 绝不挂死 UI 流程
+    struct timeval tv = {2, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     struct sockaddr_un a = {};
     a.sun_family = AF_UNIX;
     snprintf(a.sun_path, sizeof(a.sun_path), "/tmp/MagicalPrincessTrainer.%d.sock", getuid());
@@ -230,6 +243,8 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 @property (strong) NSView* doc;
 @property int connected;   // 0=无连接 1=已连接游戏 2=游戏无存档
 @property (copy) NSString* gameRoot;
+@property (copy) NSString* phaseKey;   // 进行中的阶段 (L() 的 key), nil=无
+@property (strong) NSButton* launchBtn;
 @end
 
 @implementation TrainerApp
@@ -335,6 +350,15 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     self.langBtn.target = self; self.langBtn.action = @selector(switchLang);
     self.langBtn.autoresizingMask = NSViewMinYMargin | NSViewMinXMargin;
     [cv addSubview:self.langBtn];
+
+    // 「启动游戏」按钮: 游戏未开/掉线时一键拉起 (幂等: 已注入则无操作)
+    self.launchBtn = [[NSButton alloc] initWithFrame:NSMakeRect(W - margin - 64 - 8 - 84, winH - 37, 84, 26)];
+    self.launchBtn.title = L(@"launch");
+    self.launchBtn.bezelStyle = NSBezelStyleRounded;
+    self.launchBtn.font = [NSFont systemFontOfSize:12];
+    self.launchBtn.target = self; self.launchBtn.action = @selector(relaunchGame);
+    self.launchBtn.autoresizingMask = NSViewMinYMargin | NSViewMinXMargin;
+    [cv addSubview:self.launchBtn];
 
     // 状态行 (左: 状态; 右: 操作提示, 全宽不截断)
     self.statusLine = [self makeLabel:L(@"st_wait")
@@ -452,6 +476,7 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     self.stBtn.title = L(@"压力清零");
     self.spBtn.title = L(@"addsp");
     self.topBtn.title = L(@"置顶");
+    self.launchBtn.title = L(@"launch");
     self.hintLabel.stringValue = L(@"hint");
     for (NSDictionary* s in self.sectionRefs) {
         NSTextField* h = s[@"header"];
@@ -480,8 +505,10 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 // ============ 轮询与显示 ============
 
 - (void)refreshStatusText {
+    if (self.phaseKey) { self.statusLine.stringValue = L(self.phaseKey); return; }
     if (self.connected == 1)      self.statusLine.stringValue = L(@"st_conn");
     else if (self.connected == 2) self.statusLine.stringValue = L(@"st_save");
+    else if ([self gameApp])      self.statusLine.stringValue = L(@"ph_boot");
     else                          self.statusLine.stringValue = L(@"st_off");
 }
 
@@ -495,10 +522,14 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 - (void)applyAll:(NSString*)resp {
     if (!resp) {
         self.connected = 0;
+        // 游戏进程已不在而仍处于启动阶段 → 阶段提示失效, 回到"未运行"
+        if (self.phaseKey && ![self gameApp]) self.phaseKey = nil;
         [self refreshStatusText];
         for (RowModel* rm in self.rows) { rm.input.enabled = NO; rm.input.placeholderString = @"—"; }
         return;
     }
+    // 连上了: 启动阶段结束
+    self.phaseKey = nil;
     // 先清锁定标记, 再以服务器 L 行为准 (服务器是锁的真源)
     for (int i = 0; i < 64; ++i) lockOn[i] = NO;
     int conn = 0, hasStatus = 0;
@@ -671,10 +702,24 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     });
 }
 
+- (void)setPhaseKeyOnMain:(NSString*)k {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.phaseKey = k;
+        [self refreshStatusText];
+    });
+}
+
+- (void)relaunchGame {
+    self.phaseKey = nil;
+    [self prepareGame];
+}
+
 - (void)prepareGame {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [self setPhaseKeyOnMain:@"ph_locating"];
         NSString* root = [self findGame];
         if (!root) {
+            [self setPhaseKeyOnMain:nil];
             [self alert:L(@"al_notfound_t") msg:L(@"al_notfound_m") okBtn:L(@"btn_ok") cancel:nil onOK:nil];
             return;
         }
@@ -684,17 +729,26 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
         if (![self gameEntitled:appPath]) {
             NSRunningApplication* running = [self gameApp];
             if (running) {
+                [self setPhaseKeyOnMain:nil];
                 [self alert:L(@"al_resign_t") msg:L(@"al_resign_m") okBtn:L(@"btn_ok") cancel:L(@"btn_cancel")
                        onOK:^{
                     [running terminate];
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                        if ([self resignGame:appPath]) [self launchGame:root];
+                        [self setPhaseKeyOnMain:@"ph_resign"];
+                        if ([self resignGame:appPath]) {
+                            [self setPhaseKeyOnMain:@"ph_launch"];
+                            [self launchGame:root];
+                            [self setPhaseKeyOnMain:@"ph_boot"];
+                        } else {
+                            [self setPhaseKeyOnMain:nil];
+                        }
                     });
                 }];
                 return;
             }
-            if (![self resignGame:appPath]) return;
+            [self setPhaseKeyOnMain:@"ph_resign"];
+            if (![self resignGame:appPath]) { [self setPhaseKeyOnMain:nil]; return; }
         }
 
         NSRunningApplication* running = [self gameApp];
@@ -702,17 +756,22 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
             // 已在运行: 若服务在线则直接用, 否则提示重启注入
             __block NSString* pong = nil;
             dispatch_sync(g_ioq, ^{ pong = sock_cmd(@"PING", NO); });
-            if (pong) return;   // 已注入, 直接用
+            if (pong) { [self setPhaseKeyOnMain:nil]; return; }   // 已注入, 直接用
+            [self setPhaseKeyOnMain:nil];
             [self alert:L(@"al_relaunch_t") msg:L(@"al_relaunch_m") okBtn:L(@"btn_ok") cancel:L(@"btn_cancel")
                    onOK:^{
                 [running terminate];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                                dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    [self setPhaseKeyOnMain:@"ph_launch"];
                     [self launchGame:root];
+                    [self setPhaseKeyOnMain:@"ph_boot"];
                 });
             }];
         } else {
+            [self setPhaseKeyOnMain:@"ph_launch"];
             [self launchGame:root];
+            [self setPhaseKeyOnMain:@"ph_boot"];
         }
     });
 }

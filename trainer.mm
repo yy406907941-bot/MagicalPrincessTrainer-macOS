@@ -333,6 +333,16 @@ static void serve_client(int c) {
     }
 }
 
+// 每个连接独立线程 (多客户端): 避免某个 App 实例独占服务导致其他实例 PING 挂死
+static void* serve_client_thread(void* arg) {
+    int c = *(int*)arg;
+    free(arg);
+    serve_client(c);
+    close(c);
+    tlog(@"app client disconnected");
+    return nullptr;
+}
+
 static void* sock_server(void*) {
     char path[104];
     snprintf(path, sizeof(path), "/tmp/MagicalPrincessTrainer.%d.sock", getuid());
@@ -341,7 +351,7 @@ static void* sock_server(void*) {
     struct sockaddr_un addr = {};
     addr.sun_family = AF_UNIX;
     strlcpy(addr.sun_path, path, sizeof(addr.sun_path));
-    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(s, 4) != 0) {
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(s, 8) != 0) {
         tlog(@"socket bind/listen failed");
         return nullptr;
     }
@@ -349,10 +359,16 @@ static void* sock_server(void*) {
     for (;;) {
         int c = accept(s, nullptr, nullptr);
         if (c < 0) continue;
-        tlog(@"app client connected");
-        serve_client(c);
-        close(c);
-        tlog(@"app client disconnected");
+        int* pc = (int*)malloc(sizeof(int));
+        *pc = c;
+        pthread_t t;
+        if (pthread_create(&t, nullptr, serve_client_thread, pc) == 0) {
+            pthread_detach(t);
+            tlog(@"app client connected");
+        } else {
+            close(c);
+            free(pc);
+        }
     }
 }
 

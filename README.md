@@ -29,7 +29,13 @@ A standalone macOS app that serves as a memory trainer for the Steam version of 
 
 1. Download the Release zip and extract `MagicalPrincessTrainer.app` anywhere
 2. Double-click it
-   - First run: right-click → Open (ad-hoc signed, no paid developer certificate)
+   - **First launch (one-time macOS security gate, because the app is ad-hoc signed / not notarized):**
+     1. If you see *"macOS cannot verify that this app is free from malware"* → click **OK** — do **NOT** click **Move to Trash** (the app stays where it is, don't delete it either)
+     2. Open **System Settings → Privacy & Security** → scroll down to the **Security** section
+     3. You'll see *"MagicalPrincessTrainer.app" was blocked from use* → click **Open Anyway**
+     4. Confirm with **Open** in the dialog (may ask for your login password or Touch ID)
+     5. Approved forever — from then on it opens with a plain double-click
+   - (On some macOS versions, right-click → **Open** → **Open** works directly without the Settings detour)
    - First launch automatically re-signs the game ad-hoc (game must be quit; reversible via Steam file verification)
 3. The app launches the game with the trainer service injected; load a save and edit away
 4. After a Steam update: just relaunch the trainer app (it re-signs automatically)

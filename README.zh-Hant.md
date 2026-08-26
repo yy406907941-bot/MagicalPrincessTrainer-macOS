@@ -6,6 +6,8 @@ Steam 版《Magical Princess》(魔法公主) macOS 獨立修改器 App。擁有
 
 ![platform](https://img.shields.io/badge/platform-macOS%20arm64-blue) ![game](https://img.shields.io/badge/game-Steam%20v1.3.0-green)
 
+> **僅限 macOS —— Apple Silicon（M1/M2/M3/M4，arm64），支援 M 系列晶片。這不是 Windows 修改器。**
+
 ## 功能
 
 - **獨立 App**：原生視窗（縮小/放大/關閉紅綠燈三鍵齊全）、Dock 圖示、Cmd-Tab 切換

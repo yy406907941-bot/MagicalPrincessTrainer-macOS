@@ -6,6 +6,8 @@ A standalone macOS app that serves as a memory trainer for the Steam version of 
 
 ![platform](https://img.shields.io/badge/platform-macOS%20arm64-blue) ![game](https://img.shields.io/badge/game-Steam%20v1.3.0-green)
 
+> **macOS only — Apple Silicon (M1/M2/M3/M4, arm64). This is NOT a Windows trainer.**
+
 ## Features
 
 - **Standalone app**: native window with full traffic-light buttons (minimize / zoom / close), Dock icon, Cmd-Tab entry

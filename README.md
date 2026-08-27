@@ -14,6 +14,7 @@ A standalone macOS app that serves as a memory trainer for the Steam version of 
 - **37 stats** in 9 categorized sections: Resources / Status / Karma / Physical / Intellect / Charm / Sense / Levels / EXP
 - Edit values directly (Enter to apply), check **Lock** to freeze a value (enforced every 0.25 s by the in-game service)
 - Quick actions: **Refill AP**, **Clear Stress**, **+100 Skill Pt**
+- **Speed hack**: type a multiplier (0.1–10×) and check **Boost** — locks `Time.timeScale` via `il2cpp_runtime_invoke`, re-enforced every 0.25 s (overrides in-game pause)
 - **On Top** toggle: keep the window floating above other apps
 - **Multilingual UI**: Simplified Chinese / Traditional Chinese / English — auto-detects macOS language, one-click cycle in the title bar (remembered)
 - Field offsets resolved dynamically from IL2CPP metadata at runtime — **resilient to game updates**

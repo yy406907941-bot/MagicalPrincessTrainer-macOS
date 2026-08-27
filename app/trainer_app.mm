@@ -105,6 +105,11 @@ static NSString* L(NSString* key) {
         @"压力清零":   @[@"压力清零",   @"壓力清零",   @"Clear Stress"],
         @"addsp":      @[@"+100 技能点", @"+100 技能點", @"+100 Skill Pt"],
         @"置顶":       @[@"置顶",       @"置頂",       @"On Top"],
+        @"速度":       @[@"速度",       @"速度",       @"Speed"],
+        @"加速":       @[@"加速",       @"加速",       @"Boost"],
+        @"speed_tip":  @[@"0.1–10×，勾「加速」生效并锁定（会覆盖游戏暂停）",
+                          @"0.1–10×，勾「加速」生效並鎖定（會覆蓋遊戲暫停）",
+                          @"0.1–10×, check Boost to lock (overrides pause)"],
         @"hint":       @[@"回车生效·「锁」冻结", @"回車生效·「鎖」凍結", @"Enter applies · Lock freezes"],
         @"st_conn":    @[@"状态：已连接", @"狀態：已連接", @"Status: connected"],
         @"st_wait":    @[@"状态：等待游戏启动…", @"狀態：等待遊戲啟動…", @"Status: waiting for game…"],
@@ -236,6 +241,8 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     BOOL resolved[64];
     BOOL lockOn[64];
     int32_t lockVal[64];
+    BOOL speedOK;      // 服务端支持加速 (ALL 里有 P 行)
+    BOOL speedOn;      // 服务端加速锁定状态
 }
 @property (strong) NSWindow* window;
 @property (strong) NSTextField* statusLine;
@@ -244,6 +251,10 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 @property (strong) NSButton* stBtn;
 @property (strong) NSButton* spBtn;
 @property (strong) NSButton* topBtn;
+@property (strong) NSTextField* speedLab;
+@property (strong) NSTextField* speedField;
+@property (strong) NSButton* speedBtn;
+@property (strong) NSTextField* speedTip;
 @property (strong) NSTextField* hintLabel;
 @property (strong) NSMutableArray<RowModel*>* rows;
 @property (strong) NSMutableArray<NSDictionary*>* sectionRefs;
@@ -310,7 +321,7 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 - (void)buildWindow {
     const CGFloat W = 560.0, margin = 16.0, gutter = 16.0;
     const CGFloat statusH = 24.0, headH = 32.0, rowH = 34.0, rowGap = 4.0, secGap = 12.0;
-    const CGFloat barH = 52.0, pad = 10.0;
+    const CGFloat barH = 90.0, pad = 10.0;   // 两行: 上排快捷按钮, 下排加速控制
     const CGFloat groupW = (W - 2 * margin - gutter) / 2;   // 254
 
     // 分区
@@ -400,34 +411,61 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     bar.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [cv addSubview:bar];
 
-    self.apBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin, 12, 116, 28)];
+    self.apBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin, 50, 116, 28)];
     self.apBtn.title = L(@"行动力回满");
     self.apBtn.bezelStyle = NSBezelStyleRounded;
     self.apBtn.font = [NSFont systemFontOfSize:12];
     self.apBtn.target = self; self.apBtn.action = @selector(refillAP);
     [bar addSubview:self.apBtn];
 
-    self.stBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 124, 12, 108, 28)];
+    self.stBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 124, 50, 108, 28)];
     self.stBtn.title = L(@"压力清零");
     self.stBtn.bezelStyle = NSBezelStyleRounded;
     self.stBtn.font = [NSFont systemFontOfSize:12];
     self.stBtn.target = self; self.stBtn.action = @selector(clearStress);
     [bar addSubview:self.stBtn];
 
-    self.spBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 240, 12, 128, 28)];
+    self.spBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 240, 50, 128, 28)];
     self.spBtn.title = L(@"addsp");
     self.spBtn.bezelStyle = NSBezelStyleRounded;
     self.spBtn.font = [NSFont systemFontOfSize:12];
     self.spBtn.target = self; self.spBtn.action = @selector(addSP);
     [bar addSubview:self.spBtn];
 
-    self.topBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 376, 16, 60, 20)];
+    self.topBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 376, 54, 60, 20)];
     [self.topBtn setButtonType:NSButtonTypeSwitch];
     self.topBtn.title = L(@"置顶");
     self.topBtn.font = [NSFont systemFontOfSize:11];
     self.topBtn.state = NSControlStateValueOn;
     self.topBtn.target = self; self.topBtn.action = @selector(toggleTop:);
     [bar addSubview:self.topBtn];
+
+    // 下排: 游戏加速 (Time.timeScale; 服务端不支持/未连接时禁用)
+    self.speedLab = [self makeLabel:L(@"速度") frame:NSMakeRect(margin, 15, 44, 20) bold:NO size:12];
+    [bar addSubview:self.speedLab];
+
+    self.speedField = [[NSTextField alloc] initWithFrame:NSMakeRect(margin + 46, 11, 56, 27)];
+    self.speedField.tag = 999;   // 避开字段 idx (0..36)
+    self.speedField.delegate = self;
+    self.speedField.alignment = NSTextAlignmentRight;
+    self.speedField.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
+    self.speedField.placeholderString = @"2";
+    self.speedField.enabled = NO;
+    [bar addSubview:self.speedField];
+
+    self.speedBtn = [[NSButton alloc] initWithFrame:NSMakeRect(margin + 110, 15, 64, 20)];
+    [self.speedBtn setButtonType:NSButtonTypeSwitch];
+    self.speedBtn.title = L(@"加速");
+    self.speedBtn.font = [NSFont systemFontOfSize:10];
+    self.speedBtn.enabled = NO;
+    self.speedBtn.target = self; self.speedBtn.action = @selector(toggleSpeed:);
+    [bar addSubview:self.speedBtn];
+
+    self.speedTip = [self makeLabel:L(@"speed_tip")
+                              frame:NSMakeRect(margin + 182, 15, W - margin * 2 - 182, 20)
+                               bold:NO size:10];
+    self.speedTip.textColor = [NSColor tertiaryLabelColor];
+    [bar addSubview:self.speedTip];
 
     // 中部滚动区
     CGFloat scrollY = barH;
@@ -495,6 +533,9 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     self.stBtn.title = L(@"压力清零");
     self.spBtn.title = L(@"addsp");
     self.topBtn.title = L(@"置顶");
+    self.speedLab.stringValue = L(@"速度");
+    self.speedBtn.title = L(@"加速");
+    self.speedTip.stringValue = L(@"speed_tip");
     self.launchBtn.title = L(@"launch");
     self.logBtn.title = L(@"log");
     self.logBtn.toolTip = L(@"log_tip");
@@ -547,6 +588,7 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
         if (self.phaseKey && ![self gameApp]) self.phaseKey = nil;
         [self refreshStatusText];
         for (RowModel* rm in self.rows) { rm.input.enabled = NO; rm.input.placeholderString = @"—"; }
+        self.speedField.enabled = NO; self.speedBtn.enabled = NO;
         return;
     }
     // 连上了: 启动阶段结束
@@ -554,6 +596,8 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     // 先清锁定标记, 再以服务器 L 行为准 (服务器是锁的真源)
     for (int i = 0; i < 64; ++i) lockOn[i] = NO;
     int conn = 0, hasStatus = 0;
+    speedOK = NO;   // 无 P 行 (旧版 dylib) → 本轮禁用
+    NSString* speedStr = nil;
     for (NSString* line in [resp componentsSeparatedByString:@"\n"]) {
         NSArray* p = [line componentsSeparatedByString:@" "];
         if (p.count < 2) continue;
@@ -569,12 +613,24 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
             if (idx < 0 || idx >= 64 || p.count < 3) continue;
             lockOn[idx] = YES;
             lockVal[idx] = (int32_t)[p[2] intValue];
+        } else if ([p[0] isEqualToString:@"P"]) {
+            if (p.count >= 3) { speedOK = YES; speedOn = [p[1] intValue] != 0; speedStr = p[2]; }
         }
     }
     self.connected = conn ? (hasStatus ? 1 : 2) : 0;
     [self refreshStatusText];
 
+    // 加速控件同步 (timeScale 是全局量, 不需存档, 只要求游戏已连接)
+    BOOL canSpeed = conn && speedOK;
+    self.speedField.enabled = canSpeed;
+    self.speedBtn.enabled = canSpeed;
+    self.speedBtn.state = speedOn ? NSControlStateValueOn : NSControlStateValueOff;
+
     NSResponder* fr = self.window.firstResponder;
+    if (canSpeed && speedStr && fr != self.speedField.currentEditor
+        && ![self.speedField.stringValue isEqualToString:speedStr])
+        self.speedField.stringValue = speedStr;
+
     for (RowModel* rm in self.rows) {
         NSInteger idx = rm.index;
         BOOL ok = resolved[idx];
@@ -593,6 +649,17 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
 - (void)controlTextDidEndEditing:(NSNotification*)n {
     NSTextField* f = n.object;
     if (![f isKindOfClass:[NSTextField class]]) return;
+    if (f.tag == 999) {   // 速度输入框: 校验 clamp, 加速锁定中则即时重发
+        double v = f.stringValue.doubleValue;
+        if (!(v >= 0.1)) v = 2.0;   // NaN/过小 → 默认 2
+        if (v > 10.0) v = 10.0;
+        f.stringValue = [NSString stringWithFormat:@"%g", v];
+        if (self.speedBtn.state == NSControlStateValueOn) {
+            NSString* cmd = [NSString stringWithFormat:@"SPEED 1 %g", v];
+            dispatch_async(g_ioq, ^{ sock_cmd(cmd, NO); });
+        }
+        return;
+    }
     NSInteger idx = f.tag;
     if (idx < 0 || idx >= (NSInteger)defs().size() || !resolved[idx]) return;
     long long v = [f.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].longLongValue;
@@ -636,6 +703,20 @@ static NSString* sock_cmd(NSString* cmd, BOOL multi) {
     values[iSP] = (int32_t)v;
     NSString* cmd = [NSString stringWithFormat:@"SET %d %d", iSP, (int32_t)v];
     dispatch_async(g_ioq, ^{ sock_cmd(cmd, NO); });
+}
+
+// 加速开关: ON = 以输入框倍率锁定 timeScale (服务端每 0.25s 回写); OFF = 恢复 1.0
+- (void)toggleSpeed:(NSButton*)b {
+    if (b.state == NSControlStateValueOn) {
+        double v = self.speedField.stringValue.doubleValue;
+        if (!(v >= 0.1)) v = 2.0;
+        if (v > 10.0) v = 10.0;
+        self.speedField.stringValue = [NSString stringWithFormat:@"%g", v];
+        NSString* cmd = [NSString stringWithFormat:@"SPEED 1 %g", v];
+        dispatch_async(g_ioq, ^{ sock_cmd(cmd, NO); });
+    } else {
+        dispatch_async(g_ioq, ^{ sock_cmd(@"SPEED 0 1", NO); });
+    }
 }
 
 // ============ 游戏管理 ============

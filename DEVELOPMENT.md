@@ -63,11 +63,14 @@ build.sh              一键编译 + 组装 dist/MagicalPrincessTrainer.app + ad
 |------|------|------|
 | `PING` | `PONG` | 活性检测 |
 | `STATE` | `STATE <connected> <hasStatus> <nFields>` | 连接/存档状态 |
-| `ALL` | `S <c> <s>` + `V <idx> <resolved> <value>`×N + `L <idx> <val>`×locked + `END` | 全量快照（0.4s 轮询） |
+| `ALL` | `S <c> <s>` + `V <idx> <resolved> <value>`×N + `L <idx> <val>`×locked + [`P <on> <val> <actual>`] + `END` | 全量快照（0.4s 轮询）；P 行仅在加速 API 解析成功时出现 |
 | `SET <idx> <value>` | `OK` | 写值（主线程下一 pump 应用） |
 | `LOCK <idx> <0\|1> <value>` | `OK` | 冻结/解冻（服务端每 0.25s 回写冻结值） |
+| `SPEED <0\|1> <value>` | `OK` | 加速：on=1 时 `Time.timeScale=value` 并每 0.25s 锁定回写；on=0 恢复 1.0；value clamp 到 [0.1, 10] |
 
 字段 idx 顺序 = 两端 `defs()` 表顺序（37 项），**改表必须两端同步**。
+
+加速实现：`il2cpp_domain_assembly_open(domain, "UnityEngine.CoreModule")`（旧版回退 `"UnityEngine"`）→ `UnityEngine.Time` → `class_get_method_from_name("set_timeScale"/"get_timeScale")` → 主线程 `il2cpp_runtime_invoke`。float 返回值取返回 `void*` 的低 4 字节（arm64 LE，invoker 把值写进 ret 变量本身）。注意：锁定开启时会覆盖游戏用 timeScale=0 做的暂停。
 
 ## 排障
 
@@ -83,3 +86,7 @@ build.sh              一键编译 + 组装 dist/MagicalPrincessTrainer.app + ad
 4. **F6 热键无效**：MacBook 上 Fn 修饰也在 `DeviceIndependentFlagsMask` 里，一刀切判修饰键=0 会误拒 Fn+F6（独立 App 已改原生红绿灯，无此热键）
 5. **Lock 截断成 "Lo…"**：`NSButtonTypeSwitch` 文字区域比想象窄，英文 "Lock" 需要 ≥54px 宽
 6. **App Translocation**：用户下载后不挪动直接运行，macOS 会把 App 放进 `/private/var/.../AppTranslocation/` 随机路径。资源路径用 `NSBundle mainBundle` 解析不受影响，但 README 应引导用户先把 App 移到「应用程序」
+
+## 未决问题（调查中）
+
+- **App 偶发崩溃（v1.1.0 起即存在，非 1.2.0 引入）**：`-[TrainerApp applyAll:]` 主线程读 `self.window` 时 `objc_getProperty → objc_retain` 拿到垃圾指针（两次记录：2026-08-27 01:15 / 14:46，`.ips` 在 DiagnosticReports）。已排除：数组越界（二进制确认 `cmp #0x3f` 守卫在位）、ARC 提前释放 delegate（main 反汇编确认 release 在 `[app run]` 之后）、服务端数据畸形（协议解析全部有界）。`_window` 在 `self+0x288`，是 640 字节 C 数组区之后的第一个指针 ivar，两次崩溃精确命中同一槽位 → 疑似写越界/UAF 写。ASan 浸泡 5 分钟未复现（需要真实使用强度）。下一步：lldb 对 `_window` 下写 watchpoint（脚本 `/tmp/mpt-asan/watch.lldb`，注意 self+0x288 是 v1.1.2 布局，新版本需重算偏移）+ 高强度 UI 压力复现。

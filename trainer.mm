@@ -16,9 +16,12 @@
 //  协议 (Unix domain socket, 行文本):
 //    PING            → PONG
 //    STATE           → STATE <connected> <hasStatus> <nFields>
-//    ALL             → V <idx> <resolved> <value> × N, L <idx> <val> × locked, END
+//    ALL             → V <idx> <resolved> <value> × N, L <idx> <val> × locked,
+//                      [P <on> <val> <actual> (支持加速时才有此行)], END
 //    SET <i> <v>     → OK        (主线程下一次 pump 时写入)
 //    LOCK <i> <0|1> <v> → OK     (on=1 时以 v 冻结, 主线程每 0.25s 回写)
+//    SPEED <0|1> <v> → OK        (on=1 时 Time.timeScale=v 并每 0.25s 锁定回写;
+//                                 on=0 时恢复 1.0; v  clamp 到 [0.1, 10])
 //
 
 #import <AppKit/AppKit.h>   // NSApp/NSWindow 仅用于启动就绪检测; 本 dylib 不创建任何 UI
@@ -27,6 +30,8 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <limits.h>
+#include <math.h>
+#include <string.h>
 #include <string>
 #include <vector>
 #include <sys/socket.h>
@@ -39,6 +44,8 @@ typedef struct Il2CppAssembly Il2CppAssembly;
 typedef struct Il2CppImage    Il2CppImage;
 typedef struct Il2CppClass    Il2CppClass;
 typedef struct FieldInfo      FieldInfo;
+typedef struct MethodInfo     MethodInfo;
+typedef struct Il2CppException Il2CppException;
 
 static Il2CppDomain*         (*api_domain_get)(void);
 static const Il2CppAssembly* (*api_domain_assembly_open)(Il2CppDomain*, const char*);
@@ -49,6 +56,9 @@ static FieldInfo*            (*api_class_get_field_from_name)(Il2CppClass*, cons
 static size_t                (*api_field_get_offset)(const FieldInfo*);
 static void                  (*api_field_static_get_value)(const FieldInfo*, void*);
 static void                  (*api_thread_attach)(Il2CppDomain*);
+// 加速功能专用 (Time.timeScale icall); 解析失败只影响加速, 不拖垮核心功能
+static const MethodInfo*     (*api_class_get_method_from_name)(Il2CppClass*, const char*, int);
+static void*                 (*api_runtime_invoke)(const MethodInfo*, void*, void**, Il2CppException**);
 
 // ---------------- 路径自发现 ----------------
 #include <mach-o/dyld.h>
@@ -202,15 +212,47 @@ struct SharedState {
 static struct SharedState g_sh;
 
 // 请求队列 (socket 线程写, 主线程 drain)
-struct Req { int type; int idx; int on; int32_t val; };  // type: 1=SET 2=LOCK
+struct Req { int type; int idx; int on; int32_t val; float fval; };  // type: 1=SET 2=LOCK 3=SPEED
 static struct Req g_reqs[32];
 static int g_reqCount = 0;
 static os_unfair_lock g_reqLock = OS_UNFAIR_LOCK_INIT;
 
 static void post_req(int type, int idx, int on, int32_t val) {
     os_unfair_lock_lock(&g_reqLock);
-    if (g_reqCount < 32) g_reqs[g_reqCount++] = {type, idx, on, val};
+    if (g_reqCount < 32) g_reqs[g_reqCount++] = {type, idx, on, val, 0.0f};
     os_unfair_lock_unlock(&g_reqLock);
+}
+
+static void post_speed_req(int on, float v) {
+    os_unfair_lock_lock(&g_reqLock);
+    if (g_reqCount < 32) g_reqs[g_reqCount++] = {3, 0, on, 0, v};
+    os_unfair_lock_unlock(&g_reqLock);
+}
+
+// ---------------- 游戏加速 (Time.timeScale, 仅主线程调用) ----------------
+static const MethodInfo* g_tsSet       = nullptr;
+static const MethodInfo* g_tsGet       = nullptr;
+static volatile int      g_speedOK     = 0;      // Time API 解析成功
+static volatile int      g_speedOn     = 0;      // 加速锁定开关 (主线程独占写)
+static volatile float    g_speedVal    = 1.0f;   // 目标倍率
+static volatile float    g_speedActual = 1.0f;   // 游戏内实际值 (只读展示)
+
+// runtime_invoke 对 ≤ 指针宽度的值类型返回: 值写在返回 void* 的低位 (arm64 LE 取低 4 字节)
+static float ts_get() {
+    if (!g_tsGet) return 1.0f;
+    Il2CppException* exc = nullptr;
+    void* ret = api_runtime_invoke(g_tsGet, nullptr, nullptr, &exc);
+    if (exc) return 1.0f;
+    float f = 1.0f;
+    memcpy(&f, &ret, sizeof(float));
+    return f;
+}
+
+static void ts_set(float v) {
+    if (!g_tsSet) return;
+    Il2CppException* exc = nullptr;
+    void* params[1] = { &v };
+    api_runtime_invoke(g_tsSet, nullptr, params, &exc);
 }
 
 // 锁表 (主线程独占)
@@ -236,6 +278,24 @@ static void start_pump() {
 
             for (int i = 0; i < n; ++i) {
                 struct Req r = tmp[i];
+                if (r.type == 3) {   // SPEED: 与字段 idx 无关, 先拦截
+                    if (!g_speedOK) continue;
+                    float v = r.fval;
+                    if (v < 0.1f) v = 0.1f;
+                    if (v > 10.0f) v = 10.0f;
+                    g_speedOn = r.on ? 1 : 0;
+                    if (g_speedOn) {
+                        g_speedVal = v;
+                        ts_set(v);
+                        g_speedActual = v;
+                        tlog([NSString stringWithFormat:@"speed ON x%.3g", (double)v]);
+                    } else {
+                        ts_set(1.0f);
+                        g_speedActual = 1.0f;
+                        tlog(@"speed OFF (restored 1.0)");
+                    }
+                    continue;
+                }
                 if (r.idx < 0 || r.idx >= (int)defs().size() || !g_resolved[r.idx]) continue;
                 if (r.type == 1) {
                     if (status) {
@@ -259,6 +319,13 @@ static void start_pump() {
                     mem_write(status, g_offsets[i], g_lockVal[i]);
                 g_sh.resolved[i] = g_resolved[i] ? 1 : 0;
                 g_sh.values[i]   = (status && g_resolved[i]) ? mem_read(status, g_offsets[i]) : 0;
+            }
+
+            // 加速锁定回写: 游戏过场/暂停可能把 timeScale 改回去, 每 tick 纠偏
+            if (g_speedOK && g_speedOn) {
+                float cur = ts_get();
+                if (fabsf(cur - g_speedVal) > 0.001f) { ts_set(g_speedVal); cur = g_speedVal; }
+                g_speedActual = cur;
             }
         }];
     });
@@ -298,6 +365,11 @@ static void handle_cmd(int c, const std::string& line) {
                 out += b;
             }
         }
+        if (g_speedOK) {
+            snprintf(b, sizeof(b), "P %d %.6g %.6g\n", g_speedOn,
+                     (double)g_speedVal, (double)g_speedActual);
+            out += b;
+        }
         out += "END\n";
         write_all(c, out);
         return;
@@ -310,6 +382,12 @@ static void handle_cmd(int c, const std::string& line) {
     }
     if (sscanf(line.c_str(), "LOCK %d %d %d", &idx, &on, &val) == 3) {
         post_req(2, idx, on, val);
+        write_all(c, "OK\n");
+        return;
+    }
+    double sval;
+    if (sscanf(line.c_str(), "SPEED %d %lf", &on, &sval) == 2) {
+        post_speed_req(on, (float)sval);
         write_all(c, "OK\n");
         return;
     }
@@ -391,6 +469,9 @@ static bool resolve_api() {
     api_field_get_offset           = (size_t(*)(const FieldInfo*))                              resolve_sym("il2cpp_field_get_offset");
     api_field_static_get_value     = (void(*)(const FieldInfo*, void*))                         resolve_sym("il2cpp_field_static_get_value");
     api_thread_attach              = (void(*)(Il2CppDomain*))                                   resolve_sym("il2cpp_thread_attach");
+    // 加速专用, 非必需
+    api_class_get_method_from_name = (const MethodInfo*(*)(Il2CppClass*, const char*, int))     resolve_sym("il2cpp_class_get_method_from_name");
+    api_runtime_invoke             = (void*(*)(const MethodInfo*, void*, void**, Il2CppException**)) resolve_sym("il2cpp_runtime_invoke");
     return api_domain_get && api_domain_assembly_open && api_assembly_get_image &&
            api_class_from_name && api_class_get_parent && api_class_get_field_from_name &&
            api_field_get_offset && api_field_static_get_value && api_thread_attach;
@@ -472,6 +553,26 @@ static void* recon_thread(void*) {
         else   { tlog([NSString stringWithFormat:@"field missing: %s", defs()[i].name]); }
     }
     tlog([NSString stringWithFormat:@"resolved %d/%zu fields, statusOffset=0x%zx", ok, defs().size(), g_statusOffset]);
+
+    // --- Time.timeScale (游戏加速): UnityEngine.Time 在引擎程序集, 不在 Assembly-CSharp ---
+    // 本线程已 il2cpp_thread_attach, class_from_name 的类初始化安全
+    if (api_class_get_method_from_name && api_runtime_invoke) {
+        const char* timeAsms[] = { "UnityEngine.CoreModule", "UnityEngine" };  // 新→旧版本回退
+        for (int a = 0; a < 2 && !g_tsSet; ++a) {
+            const Il2CppAssembly* ta = api_domain_assembly_open(domain, timeAsms[a]);
+            const Il2CppImage* ti = ta ? api_assembly_get_image(ta) : nullptr;
+            if (!ti) continue;
+            Il2CppClass* timeCls = api_class_from_name(ti, "UnityEngine", "Time");
+            if (!timeCls) continue;
+            g_tsSet = api_class_get_method_from_name(timeCls, "set_timeScale", 1);
+            g_tsGet = api_class_get_method_from_name(timeCls, "get_timeScale", 0);
+        }
+        g_speedOK = g_tsSet ? 1 : 0;
+        tlog([NSString stringWithFormat:@"timeScale api: set=%p get=%p → speed %@",
+              (void*)g_tsSet, (void*)g_tsGet, g_speedOK ? @"READY" : @"UNAVAILABLE"]);
+    } else {
+        tlog(@"method/runtime_invoke unresolved - speed feature disabled");
+    }
 
     start_pump();
 

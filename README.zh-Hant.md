@@ -1,8 +1,8 @@
-# 魔法公主修改器 · Magical Princess Trainer (macOS)
+# 夢幻魔法公主修改器 · Magical Princess Trainer (macOS)
 
 [English](README.md) | [简体中文](README.zh-Hans.md) | **繁體中文**
 
-Steam 版《Magical Princess》(魔法公主) macOS 獨立修改器 App。擁有自己的 Dock 圖示和視窗——沒有終端、沒有腳本。即時顯示/修改/鎖定遊戲數值。
+Steam 版《Magical Princess》(夢幻魔法公主) macOS 獨立修改器 App。擁有自己的 Dock 圖示和視窗——沒有終端、沒有腳本。即時顯示/修改/鎖定遊戲數值。
 
 ![platform](https://img.shields.io/badge/platform-macOS%20arm64-blue) ![game](https://img.shields.io/badge/game-Steam%20v1.3.0-green)
 

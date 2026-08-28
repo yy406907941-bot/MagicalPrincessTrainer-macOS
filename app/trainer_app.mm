@@ -99,7 +99,7 @@ static NSString* L(NSString* key) {
         @"魅力经验":   @[@"魅力经验",   @"魅力經驗",   @"Charm EXP"],
         @"感受经验":   @[@"感受经验",   @"感受經驗",   @"Sense EXP"],
         // ---- UI ----
-        @"window_title": @[@"魔法公主修改器", @"魔法公主修改器", @"Magical Princess Trainer"],
+        @"window_title": @[@"梦幻魔法公主修改器", @"夢幻魔法公主修改器", @"Magical Princess Trainer"],
         @"锁":         @[@"锁",         @"鎖",         @"Lock"],
         @"行动力回满": @[@"行动力回满", @"行動力回滿", @"Refill AP"],
         @"压力清零":   @[@"压力清零",   @"壓力清零",   @"Clear Stress"],
